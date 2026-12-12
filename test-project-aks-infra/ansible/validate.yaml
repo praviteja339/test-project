@@ -1,0 +1,86 @@
+- name: Verify Infrastructure Deployment and Configuration
+  hosts: localhost
+  connection: local
+
+  tasks:
+
+  - name: Verify RG was created
+    command: az group exists --name {{ resource_group_name }}
+    register: rg
+    failed_when:
+      - rg.stdout != "true"
+
+  - name: Verify RG was created in correct location
+    command: az group show --name {{ resource_group_name }} --query location --output tsv
+    register: rg_loc
+    failed_when:
+      - rg_loc.stdout != location
+
+  - name: Verify {{ aks_vnet_name }} exists
+    command: az network vnet show -g {{ resource_group_name }} -n {{ aks_vnet_name }}
+
+  - name: Verify {{ aks_subnet_name }} exists
+    command: az network vnet subnet show -g {{ resource_group_name }} --vnet-name {{ aks_vnet_name }} -n {{ aks_subnet_name }}
+
+  - name: Verify {{ aks_network_security_group_name }} exists
+    command: az network nsg show -g {{ resource_group_name }} -n {{ aks_network_security_group_name }}
+
+  - name: Verify {{ aks_network_security_group_name }} is assigned to to {{ aks_subnet_name }}
+    command: az network vnet subnet list -g {{ resource_group_name }} --vnet-name {{ aks_vnet_name }} -- query "[?name=='{{ aks_subnet_name }}']networkSecurityGroup.id" -o tsv
+    register: sn_to_nsg
+    failed_when:
+      - sn_to_nsg.stdout == ""
+ 
+  - name: Verify {{ aks_network_security_group_name }} has security rules applied
+    command: az network nsg show -g {{ resource_group_name }} -n {{ aks_network_security_group_name }} -- query "securityRules[*].name" -o tsv
+    register: security_rule
+    failed_when:
+      - item not in security_rule.stdout
+    loop:
+      - Allow-ALL-from-OpenVPN
+      - "Allow-ALL-from-{{ aks_subnet_name"
+      - Allow-ALL-from-Firewall"
+  - name: Verify AKS vNET Peerings setup
+    command: az network vnet peering show -g {{ resource_group_name }} -n {{ item }} --vnet-name {{ aks_vnet_name }}
+    loop:
+      - "{{ aks_to peer_name }}"
+  - name: Verify AKS vNET Peerings "{{ peer_to_aks_name }}" setup
+    command: az network vnet peering show -g {{ aks_peer_rg_name }} -n {{ peer_to_aks_name }} --vnet-name {{ aks_peer_vnet_name }} --subscription {{ subscription_id }}
+
+  - name: Verify AKS Cluster exists
+    command: az aks list --resource-group {{ resource_group_name }} --query "[*].provisioningState" -o tsv
+    register: has_aks
+    failed_when:
+      - has_aks.stdout != "Succeeded"
+  - name: Verify RabbitM is installed
+    command: kubectl get statefulset.test rabbitmq -n tools
+
+  - name: Verify Cluster Roles are applied
+    command: kubectl get clusterroles.rbac,authorization.k8s.io {{ item }}
+    loop:
+       - cluster-admin
+       - cluster-deployer
+       - cluster-monitor
+       - cluster-provisoner
+       - calico-node
+       - platform-ingress-nginx
+       - kured
+  
+  - name: Verify Internal Load Balancer exists
+    command: kubectl get svc -n kube-system platform-ingress-nginx-controller -o jsonpath="{.status.loadBalancer.ingress[*].ip}"
+    register: loadBalancer_ip
+    until: ladBalancer_ip.stdout != ""
+    retries: 15
+    delay: 60
+    failed_when:
+       - loadBalancer_ip.stdout != aks_load_balancer_ip
+    
+
+
+
+
+
+
+
+
+      
