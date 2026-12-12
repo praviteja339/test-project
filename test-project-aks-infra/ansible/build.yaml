@@ -202,7 +202,47 @@
   - name: Start Azure Policy On-demand evaluation scan
     command: az policy state trigger-scan --resource-group {{ resource_group_name }} --no-wait
 
+# #########################
+# # Azure Monitor - AKS
+# #########################
+  
+  - name: Enable K8s API logs for Azure Monitor
+    command: >
+       az monitor diagnostic-settings create
+       --resource "{{ terraform.outputs.cluster_resource_id.value }}"
+       --logs '[{"category": "kube-apiserver", "enabled": true,"retentionPolicy": { "days": 0,"enabled": false }},
+       {"category": "kube-controller-manager","enabled": true,"retentionPolicy": {"days": 0,"enabled": false}},
+       {"category": "kube-scheduler","enabled": true,"retentionPolicy": { "days": 0,"enabled": false}},
+       {"category": "kube-audit","enabled": true,"retentionPolicy": {"days": 0,"enabled": false}},
+       {"category": "cluster-autoscaler","enabled": true,"retentionPolicy": { "days": 0,"enabled": false}},
+       --metrics {"category": "ALLMetrics","enabled": true,"retentionPolicy": {"days": 0,"enabled": false},"timeGrain" "PT1M}]'
+       --name kube-events
+       --workspace "{{ terraform.tputs.log_analytics_workspace_resource_id.value }}"
+       
+  - name: Convert Log template to usable file
+    template:
+       src: aks_logs/templates/aks_logs.ps1.j2
+       dest: aks_logs/aks_logs.ps1
+       group: "{{ ansible_user_gid }}"
+       owner: "{{ ansible_user_id }}"
+       mode: 0755
 
+  - name: Install Azure Insights Module
+    shell: pwsh -c "Install-Module Az.OperationalInsights -Force"
+
+  - name: Enable Syslogs for Azure Monitor
+    shell: pwsh -file aks_logs/aks_logs.ps1
+    register: syslog_out
+    failed_when: syslog_out.stderr != ""
+
+  - name: Get VM names for attaching to Log Aalytics workspace
+    command: az vmss list --resource-group {{ terraform.outputs.node_resource_group.value }} --query "[*].name" -o tsv
+    register: vmss_name
+    failed_when: vmss_name.stdout == ""
+    until: vmss_name.stdout != ""
+    retries: 10
+    delay: 120
+    
 # ###################
 # # AKS CONFIGURATION
 # ###################
