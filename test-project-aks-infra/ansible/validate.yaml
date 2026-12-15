@@ -4,6 +4,10 @@
 
   tasks:
 
+######################
+# RG Verfication
+######################
+
   - name: Verify RG was created
     command: az group exists --name {{ resource_group_name }}
     register: rg
@@ -15,6 +19,10 @@
     register: rg_loc
     failed_when:
       - rg_loc.stdout != location
+
+############################
+# Network Verification
+############################
 
   - name: Verify {{ aks_vnet_name }} exists
     command: az network vnet show -g {{ resource_group_name }} -n {{ aks_vnet_name }}
@@ -47,6 +55,10 @@
   - name: Verify AKS vNET Peerings "{{ peer_to_aks_name }}" setup
     command: az network vnet peering show -g {{ aks_peer_rg_name }} -n {{ peer_to_aks_name }} --vnet-name {{ aks_peer_vnet_name }} --subscription {{ subscription_id }}
 
+#########################
+# AKS verification
+#########################
+
   - name: Verify AKS Cluster exists
     command: az aks list --resource-group {{ resource_group_name }} --query "[*].provisioningState" -o tsv
     register: has_aks
@@ -74,13 +86,112 @@
     delay: 60
     failed_when:
        - loadBalancer_ip.stdout != aks_load_balancer_ip
-    
 
+##########################################
+#Azure Monitor Configuration Verification
+##########################################
 
+  - name: Verify Log Analytics Workspace Created and get Id
+    command: az monitor log-analytics-workspace show --workspace-name {{ log_analytics_name }} -g {{ resource_group_name }} --query customerId -o tsv
+    register: workspace_id
 
+  - name: Verify Retention Period
+    command: az monitor log-analytics-workspace show --workspace-name {{ log_analytics_name }} -g {{ resource_group_name }} --query "retentionInDays" -o tsv
+    register: retention_period
+    failed_when:
+       - retention_period.stdout | int != log_analytics_retention
+       
+  - name: Verify Container Solution Created
+    command: az resource list -g {{ resource_group_name }} --resource-type Microsoft.OperationsManagement/solutions --name "ContainerInsights({{ log analytics_name | lower }})" -o tsv
+    resgister: has_solution
+    failed_when:
+       - has_solution.stdout == ""
 
+  - name: Verify App Insights Exists
+    command: az monitor app-insights component show -g {{ resource_group_name }} -o tsv
+    register: has_ai
+    failed_when:
+       - has_ai.stdout == ""
 
+  - name: Get VMSS Name for Log Analytics Workspace validation
+    command: az vmss list --resource-group {{ node_resource_group_name }} --query "[*].name" -o tsv
+    register: vmss_name
 
+  - name: Verify K8s API logs are Enabled for Azure Monitor
+    command: az monitor diagnostic-settings show --resource /subscriptions/{{ subscription_id }}/resourcegroups/{{ resource_group_name }}/providers/Microsoft.ContainerService/managedClusters/{{ aks_name }} --name kube-events
 
+  - name: Convert Log validation template to usable file
+    template:
+       src: aks_logs/templates/aks_log_validate.ps1.j2
+       dest: aks_logs/aks_log_validate.ps1
+       group: '{{ ansible_user_id }}'
+       owner: '{{ ansible_user_id }}'
+       mode: 0755
 
-      
+  - name: Verify Syslogs for Azure Monitor
+    shell: pwsh -File aks_logs/aks_log_validate.ps1
+    register: pwsh_out
+    failed_when:
+       - pwsh_out.stderr != ""
+
+  - name: Verify Powershell output against Log types
+    fail:
+       msg: "Syslogs not enabled!"
+    when: item not in pwsh_out.stdout
+    loop:
+       - auth
+       - authpriv
+       - cron
+       - daemon
+       - ftp
+       - mail
+       - syslog
+       - user
+       - uucp
+##############################
+# Storage accoun Verification
+##############################
+  - name: Verify {{ file_service_storage_account }} Storage Account exists
+    command: az storage account show -g {{ resource_group_name }} -n {{ file_service_storage_account }}
+
+  - name: Verify {{ file_service_storage_account }} connection string
+    command: az storage account show-connection-string -n {{ file_service_storage_account }} -o tsv
+    register: connection_string
+    no_log: true
+
+  - name: Verify {{ azure_storage_container_name }} Container exists
+    command: az storage container -n {{ azure_storage_container_name }} --connection-string "{{connection_string.stdout }}"
+    no_log: true
+
+  - name: Verify {{ azure_storage_reports_container_name }} Container exists
+    command: az storage container -n {{ azure_storage_reports_container_name }} --connection-string "{{connection_string.stdout }}"
+    no_log: true
+
+  - name: Verify {{ file_service_storage_account }} File Share exists
+    command: az storage share-rm exists -g {{ resource_group_name }} --storage-account {{ file_service_storage_account }} -n {{ file_share_name }} -o tsv
+    register: file_share
+    failed_when:
+       - file_share.stdout == "False"
+  
+  - name: Verify {{ file_service_storage_account }} File Share exists
+    command: az storage share-rm exists -g {{ resource_group_name }} --storage-account {{ file_service_storage_account }} -n {{ clean_file_share_name }} -o tsv
+    register: clean_file_share
+    failed_when:
+       - clean_file_share.stdout == "False"
+    when: env == "dev"
+
+###########################################
+# azure policy configuration verification
+###########################################
+
+  - name: Verify Azure Policies exist
+    command: az policy state list --resource /subscriptions/{{ subscription_id }}/resourcegroups/{{ resource_group_name }}/providers/Microsoft.Authorization/policyAssignments/{{ item }}" -o tsv
+    register: compliannce_state
+    retries: 6
+    delay: 300
+    until: compliance_state.stdout != ""
+    loop:
+      - aks_user_group_assignment_{{ env }}
+      - aks_privilege_escalation_{{ env }}
+      - aks_privileged_containers_{{ env }}
+    ignore_errors: yes
