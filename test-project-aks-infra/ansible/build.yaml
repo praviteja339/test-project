@@ -285,6 +285,21 @@
 #  - name: Update/install Kubed (for secrets sync)
 #    command: helm upgrade kubed appscode/kubed -n kube-system --set config.clusterName="{{ aks_name }}" --version 0.13.2 --install # hardcoded version here to test
 
+  - name: Delete Docker Secret
+    command: kubectl delete secret {{ docker_repo_secret }} --ignore-not-found=true -n kube-system
+
+  - name: Add Secret for Docker Registry
+    command: >
+        kubectl create dcker-registry {{ docker_reo_secret }}
+        --docker-server={{ docker_registry }}
+        --docker-username="{{ service_principal_id }}"
+        --docker-password="{{ service_principal_secret }}"
+        --docker-email={{ bitbucket_username }}
+        -n kube-system
+
+  - name: Add Kubed Annotation to sync "{{ docker_repo_secret }}
+    command: kubectl annotate secret {{ docker_repo_secret }} -n kube-system kubed.appscode.com/sync='' --overwrite
+  
   - name: Patch default service account in kube-system
     command: "kubectl patch serviceaccount default -n kube-system -p 'imagePullSecrets:\n - name: {{ docker_repo_secret }}'"
     register: kubectl_patch
