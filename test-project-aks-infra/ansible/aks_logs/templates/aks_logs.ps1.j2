@@ -1,0 +1,38 @@
+$FacilityNames = @()
+$FacilityNames += 'auth'
+$FacilityNames += 'authpriv'
+$FacilityNames += 'cron'
+$FacilityNames += 'daemon'
+$FacilityNames += 'ftp'
+$FacilityNames += 'kern'
+$FacilityNames += 'mail'
+$FacilityNames += 'syslog'
+$FacilityNames += 'user'
+$FacilityNames += 'uucp'
+$ResourceGroupName = '{{ resource_group_name }}'
+$WorkspaceName = '{{ log_analytics_name }}'
+$ServicePrincpalId = '{{ service_principal_id }}'
+$ServicePrincipalPass = '{{ service_principal_secret }}'
+$Tenant = '{{ tenant_id }}'
+$Subscription = '{{ subscription_id }}'
+$Count = 0
+
+Write-Host "Login to Azure"
+$passwd = ConvertTo-SecureString $ServicePrincipalPass -AsPlainText -Force
+$pscredential = New-Object System.Management.Automation.PSCredential($ServicePrincpalId, $passwd)
+Connect-AzAccount -ServicePrincpal -Credential $pscredential -Tenant $Tenant -Subscription $Subscription
+
+Write-Host "Enable Syslog Collection"
+Enable-AzOperationalInsightsLinuxSyslogCollection -ResourceGroupName $ResourceGroupName -WorkspaceName $WorkspaceName
+
+Wite-Host "Setup Syslog Facilities"
+foreach ($FacilityName in $FacilityNames) {
+    $Count++
+    $null = New-AzOperationalInsightsLinuxSyslogDataSource `
+    -ResourceGroupName $ResourceGroupName `
+    -WorkspaceName $WorkspaceName `
+    -Name "Linux-syslog-$($Count)" '
+    -Facility $FacilityName `
+    {{ log_analytics_log_level }} `
+    -Force
+}
