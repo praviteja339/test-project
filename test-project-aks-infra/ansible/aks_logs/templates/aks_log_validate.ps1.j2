@@ -1,0 +1,10 @@
+$ResourceGroupName = '{{ resource_group_name }}'
+$WorkspaceName = '{{ log_analytics_name }}'
+
+Get-AzOperationalInsightsDataSource `
+    -RsourceGroupName $RsourceGroupName `
+    -WorkspaceName $WorkspaceName `
+    -Kind 'LinuxSyslog' `
+    | Select-Object @{Name="syslogName"; Expression={$_.Properties.syslogName}} `
+    | Foreach {"$($_.syslogName)"} `
+    | CovertTo-JSON
