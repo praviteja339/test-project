@@ -313,7 +313,51 @@
 
   - name: Create AKS Namespace tools
     command: kubectl create namespace tools
-    when: namespace_exists.stdout == ''  
+    when: namespace_exists.stdout == ''
+
+  - name: Check if RabbitMQ is installed
+    command: kubectl get statefulset.apps/rabbit-rabbitmq -n tools --ignore-not-found
+
+  - name: Update Helm Repos
+    command: >
+       helm install rabbit oci://test.azurecr.io/helm/rabbitmq -n tools
+       --set-string aut.username={{ rabbitmq_user }}
+       --set-string auth.password={{ rabbitmq_pass }}
+       --version {{ rabbit_chart_ver }}
+    when:
+        rabbit_exists.stdout == ''
+    no_log: false
+
+  - name: Get existing password (for upgrade)
+    shll: kubectl get secret rabbit-rabbitmq -n tools -o jsonpath="{.data.rabbitmq-password}" | base64 -decode
+    register: existing_rbbit_pass
+    no_log: true
+
+  - name: Get existing cookie (for upgrade)
+    shell: kubectl get secret rabbit-rabbitmq -n tools -o jsonpath="{.data.rabbitmq-erlang-cookie}" | base64 --decode
+    register: existing_rbbit_erlang
+    no_log: true
+
+  - name: Update RabbitMQ (If installed)
+    command: >
+       helm upgrade rabbit bitnami/rabbitmq -n tools \
+       --set-string auth.username={{ rabbitmq_user }} \
+       --set-string auth.password={{ existing_rabbit_pass.stdout }} \
+       --set clustering.enabled=false \
+       --set persistence.enabled=false \
+       --version {{ rabbit_chart_ver }} \
+       --set image.repositoy=bitnamilegacy/rabbitmq \
+       --set imae.tag=3.10.5-debian-11-r11 \
+       --install
+    when:
+     - rabbit_exists.stdout !=''
+    no_log: false
+
+  - name: Uninstall Redis (for upgrade)
+    command: helm uninstall redis -n tools
+    no_lg: false
+    when:
+     - Upgrade == true
     
   - name: Update/install Redis
     command: >
