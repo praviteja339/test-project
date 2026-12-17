@@ -297,7 +297,7 @@
         --docker-email={{ bitbucket_username }}
         -n kube-system
 
-  - name: Add Kubed Annotation to sync "{{ docker_repo_secret }}
+  - name: Add Kubed Annotation to sync "{{ docker_repo_secret }}"
     command: kubectl annotate secret {{ docker_repo_secret }} -n kube-system kubed.appscode.com/sync='' --overwrite
   
   - name: Patch default service account in kube-system
